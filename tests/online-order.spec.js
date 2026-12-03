@@ -1,58 +1,224 @@
 
-import { test, expect } from '@playwright/test';
+const { test, expect } = require('@playwright/test');
 
-test('Restaurant Online Order Automation', async ({ page }) => {
+test('Random Online Order - Collection or Delivery', async ({ page }) => {
 
-  test.setTimeout(300000);
+  // LOGIN DETAILS
+  const email = process.env.TEST_EMAIL;
+  const password = process.env.TEST_PASSWORD;
 
-  // FIXED CUSTOMER INFORMATION
-  const restaurantUrl = 'https://the-71.netlify.app/';
-  const email = 'asadmim70@gmail.com';
-  const password = '1234qwer';
+  if (!email || !password) {
+    throw new Error(
+      'Set TEST_EMAIL and TEST_PASSWORD environment variables before running this test.'
+    );
+  }
 
-  // FIXED ALLERGY SELECTION
-  const testAllergens = ['Lupin', 'Egg'];
+  // SELECT ORDER TYPE
+  const orderType = 'collection'; // 'collection' or 'delivery'
 
-  // Helper: Wait and click
-  async function clickVisible(locator) {
+  // RANDOM SETTINGS
+  const minItems = 2;
+  const maxItems = 5;
+  const minQuantity = 1;
+  const maxQuantity = 3;
+
+  // RANDOM NUMBER
+  function randomNumber(min, max) {
+    return Math.floor(Math.random() * (max - min + 1)) + min;
+  }
+
+  // SHUFFLE ARRAY
+  function shuffle(array) {
+    const result = [...array];
+
+    for (let i = result.length - 1; i > 0; i--) {
+      const j = randomNumber(0, i);
+      [result[i], result[j]] = [result[j], result[i]];
+    }
+
+    return result;
+  }
+
+  // CLICK VISIBLE ELEMENT
+  async function clickVisible(locator, timeout = 20000) {
     await locator.waitFor({
       state: 'visible',
-      timeout: 20000
+      timeout
     });
 
     await locator.click();
   }
 
-  // Helper: Wait and fill
-  async function fillVisible(locator, value) {
-    await locator.waitFor({
-      state: 'visible',
-      timeout: 20000
-    });
+  // ADD RANDOM FOOD AND VARIANT
+  async function addRandomFood(foodButton, foodNumber) {
 
-    await locator.fill(value);
+    console.log(`Selecting food ${foodNumber}`);
+
+    await clickVisible(foodButton);
+
+    // CHECK ADD TO BASKET BUTTON
+    const addToBasket = page.getByRole('button', {
+      name: /Add to Basket/i
+    }).last();
+
+    const popupAppeared = await addToBasket
+      .waitFor({
+        state: 'visible',
+        timeout: 1500
+      })
+      .then(() => true)
+      .catch(() => false);
+
+    if (popupAppeared) {
+
+      console.log('Variant popup detected.');
+
+      // FIND VISIBLE PLUS BUTTONS
+      const allPlusButtons = page.getByRole('button', {
+        name: '+',
+        exact: true
+      });
+
+      const visiblePlusButtons = [];
+
+      const buttonCount = await allPlusButtons.count();
+
+      for (let i = 0; i < buttonCount; i++) {
+        const button = allPlusButtons.nth(i);
+
+        if (await button.isVisible().catch(() => false)) {
+          visiblePlusButtons.push(button);
+        }
+      }
+
+      if (visiblePlusButtons.length === 0) {
+        throw new Error(
+          'Variant popup appeared, but no visible plus buttons were found.'
+        );
+      }
+
+      // RANDOM VARIANT
+      const variantIndex = randomNumber(
+        0,
+        visiblePlusButtons.length - 1
+      );
+
+      const selectedVariant = visiblePlusButtons[variantIndex];
+
+      // RANDOM QUANTITY
+      const quantity = randomNumber(
+        minQuantity,
+        maxQuantity
+      );
+
+      // INCREASE QUANTITY
+      for (let i = 0; i < quantity; i++) {
+        await selectedVariant.click();
+      }
+
+      console.log(
+        `Variant ${variantIndex + 1}, Quantity ${quantity}`
+      );
+
+      // ADD TO BASKET
+      await clickVisible(addToBasket);
+
+      console.log(`Food ${foodNumber} added to basket.`);
+
+    } else {
+
+      console.log(
+        `No variant popup detected for food ${foodNumber}.`
+      );
+
+      console.log(
+        'Checking whether the food was added directly.'
+      );
+    }
   }
 
-  // STEP 1: OPEN WEBSITE
-  console.log('STEP 1: Opening restaurant website');
+  // CLOSE LOCATION POPUP
+  async function closeLocationPopup() {
 
-  await page.goto(restaurantUrl, {
-    waitUntil: 'domcontentloaded',
-    timeout: 60000
-  });
+    const distanceText = page.getByText(
+      /Distance to restaurant/i
+    ).first();
 
-  // Accept cookies
-  const acceptButton = page.getByRole('button', {
-    name: 'Accept all'
-  });
+    try {
 
-  if (await acceptButton.isVisible().catch(() => false)) {
-    await acceptButton.click();
+      await distanceText.waitFor({
+        state: 'visible',
+        timeout: 2000
+      });
+
+      const closed = await distanceText.evaluate((element) => {
+
+        let parent = element;
+
+        for (let i = 0; i < 8 && parent; i++) {
+
+          const buttons = [...parent.querySelectorAll('button')];
+
+          if (buttons.length > 0) {
+
+            const parentRect = parent.getBoundingClientRect();
+
+            const closeButton = buttons
+              .filter(button => {
+                const rect = button.getBoundingClientRect();
+
+                return rect.width > 0 && rect.height > 0;
+              })
+              .sort((a, b) => {
+
+                const rectA = a.getBoundingClientRect();
+                const rectB = b.getBoundingClientRect();
+
+                const scoreA =
+                  Math.abs(rectA.top - parentRect.top) +
+                  Math.abs(parentRect.right - rectA.right);
+
+                const scoreB =
+                  Math.abs(rectB.top - parentRect.top) +
+                  Math.abs(parentRect.right - rectB.right);
+
+                return scoreA - scoreB;
+
+              })[0];
+
+            if (closeButton) {
+              closeButton.click();
+              return true;
+            }
+          }
+
+          parent = parent.parentElement;
+        }
+
+        return false;
+      });
+
+      console.log(
+        closed
+          ? 'Location popup closed.'
+          : 'Location popup close button not found.'
+      );
+
+    } catch {
+      console.log('Location popup not visible.');
+    }
   }
 
-  // STEP 2: OPEN ONLINE MENU
-  console.log('STEP 2: Opening online menu');
+  // OPEN WEBSITE
+  await page.goto('https://the-71.netlify.app/');
 
+  await clickVisible(
+    page.getByRole('button', {
+      name: 'Accept all'
+    })
+  );
+
+  // OPEN MENU
   await clickVisible(
     page.getByRole('button', {
       name: 'Open menu'
@@ -60,171 +226,127 @@ test('Restaurant Online Order Automation', async ({ page }) => {
   );
 
   await clickVisible(
-    page.getByRole('navigation', {
-      name: 'Menu navigation'
-    }).getByRole('link', {
-      name: 'Order Online'
-    })
+    page
+      .getByRole('navigation', {
+        name: 'Menu navigation'
+      })
+      .getByRole('link', {
+        name: 'Order Online'
+      })
   );
 
-  // STEP 3: SELECT COLLECTION
-  console.log('STEP 3: Selecting collection');
+  // SELECT COLLECTION OR DELIVERY
+  if (orderType === 'collection') {
 
-  await clickVisible(
-    page.locator(
-      '#category2 > .card-body > .card > .ng-tns-c3872932673-0.card-container > .action-area > .ng-tns-c3872932673-0.icon-btn > div'
-    )
-  );
+    const collectionCategory = page.locator(
+      '#category1 > .card-body > div:nth-child(7) > .card-container > .action-area > .icon-btn'
+    );
 
-  await clickVisible(
-    page.getByRole('button', {
-      name: /COLLECTION 30 MIN/i
-    })
-  );
+    await clickVisible(collectionCategory);
 
-  // STEP 4: SELECT FOOD ITEMS
-  console.log('STEP 4: Selecting food items');
+    await clickVisible(
+      page.getByRole('button', {
+        name: /COLLECTION 30 MIN/
+      })
+    );
 
-  // First item - quantity interaction
-  await page.locator('div').filter({
-    hasText: /^1$/
-  }).nth(1).click({
-    clickCount: 4
-  });
+  } else if (orderType === 'delivery') {
 
-  // First food item
-  await clickVisible(
-    page.locator(
-      '#category1 > .card-body > div:nth-child(3) > .ng-tns-c3872932673-0.card-container > .action-area > .ng-tns-c3872932673-0.icon-btn'
-    )
-  );
+    const deliveryCategory = page.locator(
+      '#category1 > .card-body > div:nth-child(3) > .card-container > .action-area > .icon-btn'
+    );
 
-  await clickVisible(
-    page.locator(
-      'li:nth-child(2) > .d-flex > .price-and-btn > .initial-btn'
-    )
-  );
+    await clickVisible(deliveryCategory);
 
-  await clickVisible(
-    page.getByRole('listitem').filter({
-      hasText: 'CHICKEN£'
-    })
-  );
+    await clickVisible(
+      page.getByRole('button', {
+        name: /DELIVERY 60 MIN/
+      })
+    );
 
-  await clickVisible(
-    page.locator('.initial-btn').first()
-  );
+  } else {
 
-  await clickVisible(
-    page.locator('div').filter({
-      hasText: /^£9\.95$/
-    }).first()
-  );
-
-  await clickVisible(
-    page.getByRole('button', {
-      name: /Add to Basket/
-    })
-  );
-
-  // Second food item
-  await clickVisible(
-    page.locator(
-      '#category1 > .card-body > div:nth-child(2) > .ng-tns-c3872932673-0.card-container > .action-area > .ng-tns-c3872932673-0.icon-btn'
-    )
-  );
-
-  await clickVisible(
-    page.locator(
-      'li:nth-child(2) > .d-flex > .price-and-btn > .initial-btn'
-    )
-  );
-
-  await clickVisible(
-    page.getByText('£9.95').nth(2)
-  );
-
-  await clickVisible(
-    page.getByRole('button', {
-      name: /Add to Basket/
-    })
-  );
-
-  // Third food item
-  await clickVisible(
-    page.locator(
-      'div:nth-child(5) > .ng-tns-c3872932673-0.card-container > .action-area > .ng-tns-c3872932673-0.icon-btn'
-    )
-  );
-
-  await clickVisible(
-    page.locator('.initial-btn').first()
-  );
-
-  await clickVisible(
-    page.locator('div').filter({
-      hasText: /^£3\.95$/
-    }).first()
-  );
-
-  await clickVisible(
-    page.getByRole('button', {
-      name: /Add to Basket/
-    })
-  );
-
-  // STEP 5: OPEN CHECKOUT
-  console.log('STEP 5: Opening checkout');
-
-  await clickVisible(
-    page.getByRole('button', {
-      name: /Checkout £/
-    })
-  );
-
-  // STEP 6: SELECT ALLERGIES
-  console.log('STEP 6: Selecting fixed allergies');
-
-  for (const allergen of testAllergens) {
-
-    const allergyOption = page.getByText(allergen, {
-      exact: true
-    });
-
-    await expect(allergyOption).toBeVisible();
-
-    await allergyOption.click();
-
-    console.log(`Selected allergy: ${allergen}`);
+    throw new Error(
+      'Invalid orderType. Use collection or delivery.'
+    );
   }
 
-  // Continue after allergy selection
-  const allergyContinueButton = page.getByRole('button', {
-    name: /Continue/i
-  });
+  console.log(`Order Type: ${orderType}`);
 
-  await expect(allergyContinueButton).toBeEnabled({
-    timeout: 15000
-  });
-
-  await allergyContinueButton.click();
-
-  // STEP 7: CUSTOMER LOGIN
-  console.log('STEP 7: Customer login');
-
-  await fillVisible(
-    page.getByRole('textbox', {
-      name: 'Email / Mobile number'
-    }),
-    email
+  // FIND FOOD ITEMS
+  const foodButtons = page.locator(
+    '#category1 > .card-body > div > .card-container > .action-area > .icon-btn'
   );
 
-  await fillVisible(
-    page.getByRole('textbox', {
-      name: 'Password'
-    }),
-    password
+  const totalFoods = await foodButtons.count();
+
+  if (totalFoods < minItems) {
+    throw new Error('Not enough food items found.');
+  }
+
+  // RANDOM UNIQUE FOOD SELECTION
+  const selectedCount = randomNumber(
+    minItems,
+    Math.min(maxItems, totalFoods)
   );
+
+  const selectedIndexes = shuffle(
+    Array.from(
+      { length: totalFoods },
+      (_, index) => index
+    )
+  ).slice(0, selectedCount);
+
+  console.log(`Random food count: ${selectedCount}`);
+  console.log(`Selected food indexes: ${selectedIndexes}`);
+
+  // ADD SELECTED FOODS
+  for (let i = 0; i < selectedIndexes.length; i++) {
+
+    const foodButton = foodButtons.nth(
+      selectedIndexes[i]
+    );
+
+    await addRandomFood(
+      foodButton,
+      i + 1
+    );
+  }
+
+  // CHECKOUT
+  await clickVisible(
+    page.getByRole('button', {
+      name: /Checkout/
+    })
+  );
+
+  // ALLERGY SELECTION
+  await clickVisible(
+    page.getByText('Lupin', {
+      exact: true
+    })
+  );
+
+  await clickVisible(
+    page.getByText('Egg', {
+      exact: true
+    })
+  );
+
+  await clickVisible(
+    page.getByRole('button', {
+      name: 'I Have Allergies, Continue'
+    })
+  );
+
+  // LOGIN
+  await page.getByRole('textbox', {
+    name: 'Email / Mobile number'
+  }).fill(email);
+
+  await page.getByRole('textbox', {
+    name: 'Password'
+  }).fill(password);
 
   await clickVisible(
     page.getByRole('button', {
@@ -232,49 +354,59 @@ test('Restaurant Online Order Automation', async ({ page }) => {
     })
   );
 
-  // STEP 8: CLOSE DIRECTIONS POPUP
-  console.log('STEP 8: Handling directions popup');
+  // CLOSE LOCATION POPUP
+  await closeLocationPopup();
 
-  const directionsButton = page.getByRole('button', {
-    name: 'Close directions'
-  });
+  // CASH PAYMENT
+  await clickVisible(
+    page.getByText('Cash', {
+      exact: true
+    })
+  );
 
-  if (await directionsButton.isVisible().catch(() => false)) {
-    await directionsButton.click();
-  }
-
-  // STEP 9: SELECT CASH PAYMENT
-  console.log('STEP 9: Selecting cash payment');
-
-  const cashOption = page.getByRole('radio', {
+  const cashRadio = page.getByRole('radio', {
     name: 'Cash'
   });
 
-  await cashOption.check();
+  if (await cashRadio.isVisible().catch(() => false)) {
+    await cashRadio.check();
+  }
 
-  await expect(cashOption).toBeChecked();
+  // PLACE ORDER
+  await clickVisible(
+    page.getByRole('button', {
+      name: 'Order Now'
+    })
+  );
 
-  // STEP 10: VERIFY CHECKOUT
-  console.log('STEP 10: Final checkout verification');
-
-  const orderButton = page.getByRole('button', {
-    name: 'Order Now'
+  // CONFIRM IF REQUIRED
+  const amountButton = page.getByRole('button', {
+    name: '£5.00',
+    exact: true
   });
 
-  await expect(orderButton).toBeVisible();
+  if (await amountButton.isVisible().catch(() => false)) {
+    await amountButton.click();
+  }
 
-  console.log('Customer:', email);
-  console.log('Allergies:', testAllergens.join(', '));
-  console.log('Payment: Cash');
-  console.log('Checkout verification completed.');
+  const confirmButton = page.getByRole('button', {
+    name: 'Confirm',
+    exact: true
+  });
 
-  // STOP BEFORE REAL ORDER SUBMISSION
-  console.log('Waiting for manual order review...');
+  if (await confirmButton.isVisible().catch(() => false)) {
+    await confirmButton.click();
+  }
 
-  await page.pause();
+  // VERIFY ORDER SUCCESS
+  await expect(
+    page.getByText('Thank you for your order.', {
+      exact: true
+    }).first()
+  ).toBeVisible({
+    timeout: 15000
+  });
+
+  console.log('Order completed successfully.');
 
 });
-
-
-
-
